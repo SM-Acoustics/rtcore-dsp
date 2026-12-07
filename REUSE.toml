@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
+# SPDX-License-Identifier: MPL-2.0
+
+version = 1
+SPDX-PackageName = "rtcore-dsp"
+SPDX-PackageSupplier = "SM Acoustics"
+SPDX-PackageDownloadLocation = "https://github.com/SM-Acoustics/rtcore-dsp"
+
+[[annotations]]
+path = [
+    ".gitattributes",
+    "**/.gitignore",
+    "**/Cargo.lock",
+    "LICENSE",
+    "LICENSES/**",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Salatiel Mangabeira Barbosa (SM Acoustics)"
+SPDX-License-Identifier = "MPL-2.0"
