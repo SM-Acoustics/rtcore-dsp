@@ -21,6 +21,35 @@ pub const fn bitlen64(v: u64) -> u32 {
     64 - v.leading_zeros()
 }
 
+/// Right shift needed so that values whose OR of magnitudes is `or_abs` satisfy
+/// `|v| <= 2^limit` after a round-to-nearest-even shift.
+#[inline(always)]
+pub const fn headroom_shift(or_abs: u32, limit: u32) -> u32 {
+    bitlen32(or_abs).saturating_sub(limit)
+}
+
+/// `RNE(v / 2^s)` (`s <= 30`), exact for `s = 0`; pure `i32` arithmetic.
+#[inline(always)]
+pub const fn shr_rne(v: i32, s: u32) -> i32 {
+    if s == 0 {
+        v
+    } else {
+        round_shift_even_i32(v, s)
+    }
+}
+
+/// `RNE(p / 2^31)` for a complex-product sum `p` (`|p| < 2^62`).
+#[inline(always)]
+pub const fn rne31(p: i64) -> i32 {
+    round_shift_even_i64(p, 31) as i32
+}
+
+/// Reverses the lowest `bits` bits of `x` (`bits > 0`).
+#[inline(always)]
+pub const fn bit_reverse(x: usize, bits: u32) -> usize {
+    x.reverse_bits() >> (usize::BITS - bits)
+}
+
 /// Returns the minimum right-shift `s >= 0` such that `peak >> s <= 32767`.
 #[inline]
 pub const fn excess_shift_i32(peak: u32) -> u32 {
@@ -175,4 +204,100 @@ pub fn acc_i64_to_bfp_spectrum_in_place<B: Words64 + ?Sized>(
         ws.st(k, scaled);
     }
     Some(acc_exp - sh)
+}
+
+/// Quantizes a finished forward spectrum (`X(k) = mant * 2^e`) to Q1.15 block-floating-point
+/// storage with one round-to-nearest-even shift and saturation at `±32767`.
+///
+/// Returns the stored exponent `s_exp` with `X(k) ≈ out * 2^(s_exp - 15)`, or
+/// [`ZERO_SPECTRUM_EXP`] for an all-zero spectrum.
+#[inline(never)]
+pub fn q31_spectrum_to_q15<B: Words32 + ?Sized>(
+    buf: &B,
+    n: usize,
+    e: i32,
+    out_re: &mut [i16],
+    out_im: &mut [i16],
+) -> i32 {
+    let m = n / 2;
+    let im0 = m + 1;
+    let mut or_abs = 0u32;
+    for k in 0..=m {
+        or_abs |= buf.ld(k).unsigned_abs() | buf.ld(im0 + k).unsigned_abs();
+    }
+    if or_abs == 0 {
+        out_re[..=m].fill(0);
+        out_im[..=m].fill(0);
+        return ZERO_SPECTRUM_EXP;
+    }
+    let sh = 15 - bitlen32(or_abs) as i32;
+    let q = |v: i32| -> i16 {
+        let r = if sh >= 0 {
+            (v as i64) << sh
+        } else {
+            round_shift_even_i64(v as i64, sh.unsigned_abs())
+        };
+        r.clamp(-(i16::MAX as i64), i16::MAX as i64) as i16
+    };
+    for k in 0..=m {
+        out_re[k] = q(buf.ld(k));
+        out_im[k] = q(buf.ld(im0 + k));
+    }
+    e - sh + 15
+}
+
+/// Normalizes an `i64` Q2.30 spectral accumulator `(acc_re, acc_im)` with `base_exp`
+/// into Q1.15 BFP `(out_re, out_im)`, returning the resulting block exponent `out_exp`.
+pub fn bfp_normalize_acc_i64_to_q15(
+    acc_re: &[i64],
+    acc_im: &[i64],
+    base_exp: i8,
+    out_re: &mut [i16],
+    out_im: &mut [i16],
+) -> i8 {
+    let mut peak = 0u64;
+    for (&r, &i) in acc_re.iter().zip(acc_im.iter()) {
+        let ar = r.unsigned_abs();
+        let ai = i.unsigned_abs();
+        if ar > peak {
+            peak = ar;
+        }
+        if ai > peak {
+            peak = ai;
+        }
+    }
+    if peak == 0 {
+        out_re.fill(0);
+        out_im.fill(0);
+        return 0;
+    }
+
+    let bits = bitlen64(peak);
+    let shift: i32 = (bits as i32) - 15;
+    let out_exp = (base_exp as i32) + shift - 15;
+
+    if shift > 0 {
+        let s = (shift as u32).min(62);
+        for k in 0..acc_re.len() {
+            let r = round_shift_even_i64(acc_re[k], s).clamp(i16::MIN as i64, i16::MAX as i64);
+            let i = round_shift_even_i64(acc_im[k], s).clamp(i16::MIN as i64, i16::MAX as i64);
+            out_re[k] = r as i16;
+            out_im[k] = i as i16;
+        }
+    } else if shift < 0 {
+        let s = (-shift as u32).min(62);
+        for k in 0..acc_re.len() {
+            let r = (acc_re[k] << s).clamp(i16::MIN as i64, i16::MAX as i64);
+            let i = (acc_im[k] << s).clamp(i16::MIN as i64, i16::MAX as i64);
+            out_re[k] = r as i16;
+            out_im[k] = i as i16;
+        }
+    } else {
+        for k in 0..acc_re.len() {
+            out_re[k] = acc_re[k].clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+            out_im[k] = acc_im[k].clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+        }
+    }
+
+    out_exp.clamp(i8::MIN as i32, i8::MAX as i32) as i8
 }

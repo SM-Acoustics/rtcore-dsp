@@ -9,8 +9,9 @@ use super::{MAG_CAP, MAX_SCALE_EXP, MIN_SCALE_EXP};
 const DEC_LIMIT_BITS: u32 = 41;
 const EXP10_CLAMP: i64 = 1_000_000;
 
+/// Computes `5^k` for `0 <= k <= 55` (`5^55 < 2^128`).
 #[inline]
-const fn pow5(k: u32) -> u128 {
+pub const fn pow5(k: u32) -> u128 {
     let mut p = 1u128;
     let mut i = 0;
     while i < k {

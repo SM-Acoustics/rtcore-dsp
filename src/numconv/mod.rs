@@ -9,10 +9,10 @@
 pub mod decimal;
 pub mod ieee;
 
-pub use decimal::Decimal;
+pub use decimal::{Decimal, pow5};
 pub use ieee::{
     Ieee, dyadic_floor, dyadic_rne, f32_to_q15_rne_sat, f32_to_q31_rne, ieee_exceeds_q15_headroom,
-    ieee_to_fixed_rne, q15_to_f32_exact, q31_to_f32_rne,
+    ieee_to_fixed_rne, q15_to_f32_exact, q31_to_f32_rne, rne_from_floor2, signed_sat,
 };
 
 /// Magnitude ceiling above which every target fixed-point format saturates (`2^40`).

@@ -50,11 +50,38 @@ pub fn sanitize_f32(x: f32) -> f32 {
     if x.is_finite() { flush_tiny(x) } else { 0.0 }
 }
 
+/// Applies [`sanitize_f32`] in place across `buf`.
+#[cfg(feature = "f32")]
+#[inline]
+pub fn sanitize_f32_in_place(buf: &mut [f32]) {
+    for v in buf.iter_mut() {
+        *v = sanitize_f32(*v);
+    }
+}
+
 /// Returns `0.0` when `|x| < DENORMAL_GUARD_F64`; otherwise returns `x`.
 #[cfg(feature = "f64")]
 #[inline(always)]
 pub fn flush_tiny_f64(x: f64) -> f64 {
     if x.abs() < DENORMAL_GUARD_F64 { 0.0 } else { x }
+}
+
+/// Copies `src` into `dst` (up to the shorter length) applying [`flush_tiny_f64`].
+#[cfg(feature = "f64")]
+#[inline]
+pub fn copy_flush_tiny_f64(dst: &mut [f64], src: &[f64]) {
+    for (d, &s) in dst.iter_mut().zip(src) {
+        *d = flush_tiny_f64(s);
+    }
+}
+
+/// Applies [`flush_tiny_f64`] in place across `buf`.
+#[cfg(feature = "f64")]
+#[inline]
+pub fn flush_tiny_f64_in_place(buf: &mut [f64]) {
+    for v in buf.iter_mut() {
+        *v = flush_tiny_f64(*v);
+    }
 }
 
 /// Replaces non-finite `f64` values (`NaN` or `±Inf`) with `0.0` and flushes sub-guard magnitudes.
@@ -65,5 +92,14 @@ pub fn sanitize_f64(x: f64) -> f64 {
         flush_tiny_f64(x)
     } else {
         0.0
+    }
+}
+
+/// Applies [`sanitize_f64`] in place across `buf`.
+#[cfg(feature = "f64")]
+#[inline]
+pub fn sanitize_f64_in_place(buf: &mut [f64]) {
+    for v in buf.iter_mut() {
+        *v = sanitize_f64(*v);
     }
 }

@@ -38,9 +38,46 @@ impl Double64 {
         lo: 2.449_293_598_294_706_4e-16,
     };
 
-    /// Constructs a normalized `Double64` from `(hi, lo)` via `quick_two_sum`.
+    /// High-precision `pi / 2` rounded to ~106 bits.
+    pub const FRAC_PI_2: Self = Self {
+        hi: core::f64::consts::FRAC_PI_2,
+        lo: 6.123_233_995_736_766e-17,
+    };
+
+    /// High-precision `ln(2)` rounded to ~106 bits.
+    pub const LN2: Self = Self {
+        hi: core::f64::consts::LN_2,
+        lo: 2.319_046_813_846_299_6e-17,
+    };
+
+    /// IEEE 754 `NaN`.
+    pub const NAN: Self = Self {
+        hi: f64::NAN,
+        lo: f64::NAN,
+    };
+
+    /// Positive infinity.
+    pub const INFINITY: Self = Self {
+        hi: f64::INFINITY,
+        lo: 0.0,
+    };
+
+    /// Negative infinity.
+    pub const NEG_INFINITY: Self = Self {
+        hi: f64::NEG_INFINITY,
+        lo: 0.0,
+    };
+
+    /// Constructs a `Double64` directly from pre-normalized `(hi, lo)` without re-normalizing.
     #[inline(always)]
     pub const fn from_raw(hi: f64, lo: f64) -> Self {
+        Self { hi, lo }
+    }
+
+    /// Constructs a normalized `Double64` from `(a, b)` with `|a| >= |b|` via `quick_two_sum`.
+    #[inline(always)]
+    pub fn from_normalized(a: f64, b: f64) -> Self {
+        let (hi, lo) = eft::quick_two_sum(a, b);
         Self { hi, lo }
     }
 
@@ -63,5 +100,102 @@ impl Double64 {
             hi: -self.hi,
             lo: -self.lo,
         }
+    }
+
+    /// Returns `|self|`.
+    #[inline(always)]
+    pub const fn abs(self) -> Self {
+        if self.hi < 0.0 || (self.hi == 0.0 && self.lo < 0.0) {
+            self.neg()
+        } else {
+            self
+        }
+    }
+
+    /// Returns `true` when both components are finite.
+    #[inline(always)]
+    pub const fn is_finite(self) -> bool {
+        self.hi.is_finite() && self.lo.is_finite()
+    }
+
+    /// Returns `true` when either component is `NaN`.
+    #[inline(always)]
+    pub const fn is_nan(self) -> bool {
+        self.hi.is_nan() || self.lo.is_nan()
+    }
+
+    /// Scales `self` exactly by `2^k` (no rounding when in normal `f64` range).
+    #[inline]
+    pub fn scale_pow2(self, mut k: i32) -> Self {
+        if self.hi == 0.0 || !self.hi.is_finite() {
+            return self;
+        }
+        let mut hi = self.hi;
+        let mut lo = self.lo;
+        while k > 1023 {
+            const SCALE_UP: f64 = f64::from_bits(((1023i32 + 1023) as u64) << 52);
+            hi *= SCALE_UP;
+            lo *= SCALE_UP;
+            k -= 1023;
+        }
+        while k < -1022 {
+            const SCALE_DN: f64 = f64::from_bits(((-1022i32 + 1023) as u64) << 52);
+            hi *= SCALE_DN;
+            lo *= SCALE_DN;
+            k += 1022;
+        }
+        let scale = f64::from_bits(((k + 1023) as u64) << 52);
+        Self {
+            hi: hi * scale,
+            lo: lo * scale,
+        }
+    }
+
+    /// Square root in `Double64` precision (`~106` bits).
+    #[inline]
+    pub fn sqrt(self) -> Self {
+        elem::sqrt(self)
+    }
+
+    /// Computes `(sin(self), cos(self))` simultaneously in `Double64` precision.
+    #[inline]
+    pub fn sin_cos(self) -> (Self, Self) {
+        elem::sin_cos(self)
+    }
+
+    /// Sine in `Double64` precision.
+    #[inline]
+    pub fn sin(self) -> Self {
+        elem::sin(self)
+    }
+
+    /// Cosine in `Double64` precision.
+    #[inline]
+    pub fn cos(self) -> Self {
+        elem::cos(self)
+    }
+
+    /// Natural exponential `e^self` in `Double64` precision.
+    #[inline]
+    pub fn exp(self) -> Self {
+        elem::exp(self)
+    }
+
+    /// Natural logarithm `ln(self)` in `Double64` precision.
+    #[inline]
+    pub fn ln(self) -> Self {
+        elem::ln(self)
+    }
+
+    /// Modified Bessel function of the first kind `I0(self)` in `Double64` precision.
+    #[inline]
+    pub fn bessel_i0(self) -> Self {
+        elem::bessel_i0(self)
+    }
+
+    /// Exponentially scaled modified Bessel function `exp(-|self|) * I0(self)` in `Double64`.
+    #[inline]
+    pub fn bessel_i0_scaled(self) -> Self {
+        elem::bessel_i0_scaled(self)
     }
 }

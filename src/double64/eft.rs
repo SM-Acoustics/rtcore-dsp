@@ -40,8 +40,25 @@ pub fn two_prod_dekker(a: f64, b: f64) -> (f64, f64) {
     (p, err)
 }
 
-/// Error-free product `a * b == p + e` (uses Veltkamp splitting by default for bit-exactness).
+/// Exact product `a * b == p + e` using hardware/standard FMA (`a.mul_add(b, -p)`).
+#[cfg(all(feature = "fma", feature = "std"))]
+#[inline(always)]
+pub fn two_prod_fma(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    let err = a.mul_add(b, -p);
+    (p, err)
+}
+
+/// Error-free product `a * b == p + e` (uses `two_prod_fma` when `fma`+`std` are enabled,
+/// otherwise Veltkamp splitting for portable `#![no_std]` bit-exactness).
 #[inline(always)]
 pub fn two_prod(a: f64, b: f64) -> (f64, f64) {
-    two_prod_dekker(a, b)
+    #[cfg(all(feature = "fma", feature = "std"))]
+    {
+        two_prod_fma(a, b)
+    }
+    #[cfg(not(all(feature = "fma", feature = "std")))]
+    {
+        two_prod_dekker(a, b)
+    }
 }

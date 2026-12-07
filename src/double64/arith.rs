@@ -4,10 +4,19 @@
 //! Basic arithmetic (`Add`, `Sub`, `Mul`, `Div`) for [`Double64`] following
 //! Joldes, Muller & Popescu (2017) and Hida, Li & Bailey (2001).
 
-use core::ops::{Add, Div, Mul, Sub};
+use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 use super::Double64;
 use super::eft::{quick_two_sum, two_prod, two_sum};
+
+impl Neg for Double64 {
+    type Output = Self;
+
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self::neg(self)
+    }
+}
 
 impl Add for Double64 {
     type Output = Self;
@@ -54,12 +63,46 @@ impl Div for Double64 {
     /// Double-word division (`DWDivDW`) via three-term compensated refinement.
     #[inline]
     fn div(self, rhs: Self) -> Self {
+        if !self.hi.is_finite() || !rhs.hi.is_finite() || rhs.hi == 0.0 {
+            return Self::from_f64(self.hi / rhs.hi);
+        }
         let q1 = self.hi / rhs.hi;
+        if q1 == 0.0 {
+            return Self::from_f64(q1);
+        }
         let r = self - (rhs * Self::from_f64(q1));
         let q2 = r.hi / rhs.hi;
         let r2 = r - (rhs * Self::from_f64(q2));
         let q3 = r2.hi / rhs.hi;
         let (s, e) = quick_two_sum(q1, q2);
         Self::from_raw(s, e) + Self::from_f64(q3)
+    }
+}
+
+impl AddAssign for Double64 {
+    #[inline(always)]
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
+
+impl SubAssign for Double64 {
+    #[inline(always)]
+    fn sub_assign(&mut self, rhs: Self) {
+        *self = *self - rhs;
+    }
+}
+
+impl MulAssign for Double64 {
+    #[inline(always)]
+    fn mul_assign(&mut self, rhs: Self) {
+        *self = *self * rhs;
+    }
+}
+
+impl DivAssign for Double64 {
+    #[inline(always)]
+    fn div_assign(&mut self, rhs: Self) {
+        *self = *self / rhs;
     }
 }

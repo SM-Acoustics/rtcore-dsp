@@ -92,10 +92,10 @@ pub fn f32_to_q15(x: f32) -> i16 {
     }
 }
 
-/// Converts a Q1.15 `i16` sample back to `f32`.
+/// Converts a Q1.15 `i16` sample back to `f32` (FPU-free IEEE 754 bit assembly).
 #[inline]
 pub const fn q15_to_f32(x: i16) -> f32 {
-    (x as f32) / Q15_SCALE_F32
+    crate::numconv::ieee::q15_to_f32_exact(x)
 }
 
 /// Converts a normalized `f64` in `[-1.0, 1.0)` to Q1.15 (`i16`) with clamping and rounding.
@@ -120,8 +120,16 @@ pub fn f64_to_q15(x: f64) -> i16 {
     }
 }
 
-/// Converts a Q1.15 `i16` sample back to `f64`.
+/// Converts a Q1.15 `i16` sample back to `f64` (FPU-free IEEE 754 bit assembly).
 #[inline]
 pub const fn q15_to_f64(x: i16) -> f64 {
-    (x as f64) / Q15_SCALE_F64
+    if x == 0 {
+        return f64::from_bits(0);
+    }
+    let sign = if x < 0 { 1u64 << 63 } else { 0 };
+    let m = (x as i32).unsigned_abs() as u64;
+    let p = 63 - m.leading_zeros();
+    let biased = (p as i32 - 15 + 1023) as u64;
+    let frac = (m << (52 - p)) & 0x000F_FFFF_FFFF_FFFF;
+    f64::from_bits(sign | (biased << 52) | frac)
 }

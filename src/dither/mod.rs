@@ -8,4 +8,4 @@ pub mod prng;
 pub mod tpdf;
 
 pub use prng::{SplitMix64, Xoshiro256PlusPlus};
-pub use tpdf::TpdfDither;
+pub use tpdf::{NoiseShaping, TpdfDither};
