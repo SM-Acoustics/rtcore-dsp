@@ -15,20 +15,22 @@ jobs:
   hygiene:
     uses: SM-Acoustics/.github/.github/workflows/sm-rust-hygiene.yml@main
     with:
-      check_layering: false
+      check_layering: true
 
   feature-matrix:
     uses: SM-Acoustics/.github/.github/workflows/sm-rust-feature-matrix.yml@main
     with:
-      msrv: "1.89.0"
+      msrv: "1.93.0"
       feature_sets: '["", "f32", "f64", "double64", "q31", "q15", "dither", "f32,simd"]'
 
   rt-and-numerics:
     uses: SM-Acoustics/.github/.github/workflows/sm-rust-rt-and-numerics.yml@main
     with:
-      test_feature_sets: '["--no-default-features --features q31", "--no-default-features --features q15", "--all-features"]'
+      test_feature_sets: '["--no-default-features --features q31", "--no-default-features --features q15", "--no-default-features --features double64", "--all-features"]'
       run_release_overflow_checks: true
       no_alloc_test_name: "no_alloc_rt"
+      bmoa_test_name: "double64_oracle"
+      oracle_residuals_path: "target/sm-audit/rtcore_oracle_residuals.json"
 
   embedded-fpu-guard:
     uses: SM-Acoustics/.github/.github/workflows/sm-rust-embedded-fpu-guard.yml@main
@@ -41,8 +43,12 @@ jobs:
     uses: SM-Acoustics/.github/.github/workflows/sm-rust-asm-audit.yml@main
     with:
       x86_features: "f32,f64,double64,simd"
+      x86_v4_features: "f32,f64,double64,simd"
+      aarch64_features: "f32,f64,double64,simd"
       check_eft: true
+      extra_rustflags: "--cfg sm_asm_audit"
       riscv_fpu_less_features: "q31"
+      thumb_fpu_less_features: "q31"
       max_stack_bytes: 512
 
   downstream-rtwin:
