@@ -47,3 +47,8 @@ fearless_simd_macros = { version = "0.1.0", optional = true }
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+[[test]]
+name = "no_alloc_rt"
+harness = false
+required-features = ["f32", "f64", "double64", "q31", "q15", "dither", "simd"]

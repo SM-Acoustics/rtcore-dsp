@@ -300,3 +300,19 @@ fn double64_bessel_i0_matches_mpmath() {
         );
     }
 }
+
+#[test]
+fn double64_eft_preserves_lo_under_severe_cancellation() {
+    use core::hint::black_box;
+    let one = Double64::from_f64(black_box(1.0));
+    for exp in [-53_i32, -80, -105] {
+        let eps = black_box(2.0_f64.powi(exp));
+        let sum = one + Double64::from_f64(eps);
+        let recovered = (sum - one).to_f64();
+        let rel = (recovered - eps).abs() / eps.abs();
+        assert!(
+            rel < 1e-15,
+            "EFT lo collapsed at 2^{exp}: recovered={recovered:e}, want={eps:e}, rel={rel:e}"
+        );
+    }
+}
