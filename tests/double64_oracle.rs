@@ -301,6 +301,82 @@ fn double64_bessel_i0_matches_mpmath() {
     }
 }
 
+/// Relative error of `got` against a Double64 oracle value.
+fn rel_err(got: Double64, want: (f64, f64)) -> f64 {
+    let w = dd(want.0, want.1);
+    ((got - w).abs() / w.abs()).to_f64()
+}
+
+#[test]
+fn double64_bessel_i0_series_asymptotic_transition_matches_mpmath() {
+    // (x, I0(x) or None past f64::MAX, exp(-x) I0(x))
+    type Dd = (f64, f64);
+    let cases: [(Dd, Option<Dd>, Dd); 9] = [
+        (
+            (49.0, 0.0),
+            Some((1.0898358416028087e+20, 830.5293012242172)),
+            (0.057138847093590205, 3.325391556299589e-18),
+        ),
+        (
+            (49.9, 1.4210854715202005e-15),
+            Some((2.6561554477675358e+20, 7896.577488601279)),
+            (0.05661856278192254, 2.0898389319494745e-18),
+        ),
+        (
+            (49.99999999999999, 0.0),
+            Some((2.932553783849316e+20, -16143.936030802814)),
+            (0.0565616266474542, -1.588532938994764e-18),
+        ),
+        (
+            (50.0, 0.0),
+            Some((2.9325537838493362e+20, 15001.467507945685)),
+            (0.05656162664745419, 1.3109059397988893e-18),
+        ),
+        (
+            (50.1, -1.4210854715202005e-15),
+            Some((3.2377205481620085e+20, -24200.607363357547)),
+            (0.0565048619438037, 3.3176724700655944e-18),
+        ),
+        (
+            (100.0, 0.0),
+            Some((1.0737517071310738e+42, 2.3622563122236318e+25)),
+            (0.03994437929909668, 2.5893245062596133e-18),
+        ),
+        (
+            (500.0, 0.0),
+            Some((2.504809476570078e+215, -3.386441870258743e+198)),
+            (0.017845706500153168, -1.019226083901463e-18),
+        ),
+        (
+            (700.0, 0.0),
+            Some((1.5295933476718737e+302, 6.076761631139411e+285)),
+            (0.015081295651531358, -5.614921155744804e-19),
+        ),
+        (
+            (1000.0, 0.0),
+            None,
+            (0.012617240455891257, -5.036108531519254e-19),
+        ),
+    ];
+    let (mut worst_i0, mut worst_scaled) = (0.0f64, 0.0f64);
+    for &(x, i0, i0s) in &cases {
+        let dx = dd(x.0, x.1);
+        let got = elem::bessel_i0(dx);
+        match i0 {
+            Some(want) => {
+                let e = rel_err(got, want);
+                assert!(e < 1e-30, "bessel_i0({:e}) rel_err={e:e}", x.0);
+                worst_i0 = worst_i0.max(e);
+            }
+            None => assert_eq!(got.hi, f64::INFINITY, "bessel_i0({:e}) must overflow", x.0),
+        }
+        let e = rel_err(elem::bessel_i0_scaled(dx), i0s);
+        assert!(e < 1e-30, "bessel_i0_scaled({:e}) rel_err={e:e}", x.0);
+        worst_scaled = worst_scaled.max(e);
+    }
+    println!("bessel transition max rel_err: i0={worst_i0:e} scaled={worst_scaled:e}");
+}
+
 #[test]
 fn double64_eft_preserves_lo_under_severe_cancellation() {
     use core::hint::black_box;
