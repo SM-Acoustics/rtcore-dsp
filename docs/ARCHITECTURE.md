@@ -1,0 +1,70 @@
+<!--
+SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Architecture (`docs/ARCHITECTURE.md`)
+
+## 1. What this crate is
+
+`rtcore-dsp` is the **Layer-0 (L0)** numerical foundation of the SM Acoustics ecosystem (`SM-ENG-001`): number formats, rounding, compensated arithmetic, dither and SIMD backend selection, with caller-owned memory and no knowledge of any algorithm built on top of it. It is `#![no_std]`, `#![forbid(unsafe_code)]` and allocation-free; it has no clock, thread, file, HAL or OS dependency. Its consumers are L1 crates (`rtwin`, `rtfft-rs`, `rtconv-simd`).
+
+## 2. Layers and dependency rules
+
+```
+ tier 2   double64    dither    simd <──── vec        algorithms on primitives
+             │          │        │          │
+ tier 1   aligned    guard    numconv <── fixed       formats and primitives
+             │          │        │          │
+ tier 0   ─────────────────── error ──────────        CoreError
+
+ lib.rs   facade: module declarations and re-exports only
+```
+
+An arrow means "may import". These are the real edges of `src/` today; every other edge is forbidden:
+
+1. `error` imports nothing.
+2. Tier 1 (`aligned`, `guard`, `numconv`, `fixed`) imports only `error`, plus one lateral edge: `fixed` → `numconv` (`q15_to_f32` delegates to the integer-only IEEE 754 assembler, so the FPU-free path has one owner).
+3. Tier 2 (`double64`, `dither`, `simd`, `vec`) imports tiers 0 and 1, plus one lateral edge: `vec` → `simd` (SIMD dot products dispatch through `simd::Backend` and use the `mul_diff!` FMA policy macro defined in `simd::policy`).
+4. Lateral edges never go the other way (`numconv` ↛ `fixed`, `simd` ↛ `vec`), so the graph is acyclic.
+5. Internal code imports the canonical layer path (`crate::numconv::ieee::...`), never the crate-root facade (`crate::CoreError`). The one exception is forced by the language: a `#[macro_export]` macro lives at the crate root, so `crate::mul_diff!` is mapped to its defining layer (`simd`).
+6. `lib.rs` contains no logic: `pub mod`, `pub use` and `cfg` attributes only.
+
+[`scripts/check-layering.py`](../scripts/check-layering.py) enforces rules 1–6 in CI (`sm-rust-hygiene.yml`, `check_layering: true`). Its `--self-test` proves that it rejects upward imports, disallowed lateral imports, root-facade imports, unowned root macros, logic in `lib.rs` and modules outside every tier, while ignoring comments and `#[cfg(test)]` modules. There is no tolerated layering debt.
+
+## 3. Crate layout
+
+```
+src/
+├── lib.rs           facade: crate docs, `pub mod`, root re-exports (Aligned64, CoreError, Double64, Backend, Level)
+├── error.rs         CoreError
+├── aligned.rs       64-byte aligned wrappers for SoA buffers
+├── guard.rs         portable anti-denormal guards, NaN/Inf sanitization
+├── numconv/         ieee.rs (integer-only IEEE 754 decomposition, RNE fixed-point conversion)
+│                    decimal.rs (exact decimal parser, integer-only RNE scaling)
+├── fixed/           q31.rs  q15.rs  bfp.rs (block floating point)  round.rs (convergent shifts)  words.rs
+├── double64/        mod.rs (Double64)  eft.rs (quick_two_sum, two_sum, two_prod)  arith.rs  elem.rs
+├── dither/          prng.rs (SplitMix64, Xoshiro256++)  tpdf.rs (2 LSB p-p TPDF, noise shaping)
+├── simd/            backend.rs (Backend, fearless_simd::Level)  policy.rs (mul_diff!, register-pressure hints)
+└── vec/             compensated.rs (Neumaier, Dot2, Welford, norms)  dot.rs (scalar and SIMD dot products)
+```
+
+## 4. Features by layer
+
+| Feature | Modules compiled | Tier |
+| :--- | :--- | :--- |
+| *(always)* | `error`, `aligned` | 0, 1 |
+| `f32`, `f64` *(`f32` default)* | `guard`, `vec` | 1, 2 |
+| `q31`, `q15` | `numconv`, `fixed` (FPU-free: zero `f32`/`f64`/`libm`/`fearless_simd`) | 1 |
+| `double64` (implies `f64`) | `double64` | 2 |
+| `fma` (implies `double64`) | hardware `two_prod_fma` when `std` is also on | 2 |
+| `dither` | `dither` | 2 |
+| `simd` | `simd`, SIMD kernels in `vec` | 2 |
+| `std` | runtime CPU probe (`Backend::auto()`) through `fearless_simd/std` | 2 |
+
+The `cfg` gates of a module and of everything it imports always agree (`fixed` and `numconv` are both gated on `q31`/`q15`), so no feature set can compile an edge to a module that is absent.
+
+## 5. Verification hooks
+
+- **EFT assembly audit:** `quick_two_sum` and `two_sum` are `inline(always)` in normal builds and `inline(never)` under `--cfg sm_asm_audit` (declared in `[lints.rust] unexpected_cfgs.check-cfg`). The SM-ENG-006 v3 asm audit builds with that flag on `x86-64-v3`, `x86-64-v4` and `aarch64` and runs `check-asm.py --check-eft`, which fails if either symbol is missing or has fewer FP add/sub than the algorithm needs (3 and 6).
+- **Oracle and BMOA matrix:** `tests/double64_oracle.rs` checks every family against 60-digit `mpmath` vectors (`scripts/double64_oracle.py`) and seeded algebraic properties, and writes `target/sm-audit/rtcore_oracle_residuals.json` when `SM_ORACLE_RESIDUALS_OUT` is set; CI runs it in the 4 BMOA profiles.

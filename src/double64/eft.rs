@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Error-Free Transformations (EFT): `quick_two_sum`, `two_sum`, Veltkamp `split`, and `two_prod`.
+//!
+//! Under `--cfg sm_asm_audit` the two summation EFTs are kept out of line so `check-asm.py
+//! --check-eft` can count their FP add/sub instructions; normal builds inline them.
 
 /// Dekker's `FastTwoSum`: requires `|a| >= |b|`, returns `(s, e)` with `a + b == s + e` exactly.
-#[inline(always)]
+#[cfg_attr(not(sm_asm_audit), inline(always))]
+#[cfg_attr(sm_asm_audit, inline(never))]
 pub fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let e = b - (s - a);
@@ -12,7 +16,8 @@ pub fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
 }
 
 /// Knuth's branchless `TwoSum` (6 flops): exact for all finite `a, b` without magnitude ordering.
-#[inline(always)]
+#[cfg_attr(not(sm_asm_audit), inline(always))]
+#[cfg_attr(sm_asm_audit, inline(never))]
 pub fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let bb = s - a;
@@ -21,9 +26,22 @@ pub fn two_sum(a: f64, b: f64) -> (f64, f64) {
 }
 
 /// Veltkamp 26-bit/27-bit significand split for portable FMA-free `two_prod` (`2^27 + 1`).
+///
+/// Above `2^996` the input is scaled by `2^-28` first, as in the QD library (Hida, Li & Bailey
+/// 2001), because `SPLITTER * a` would overflow and `hi` become `NaN`; power-of-two scaling keeps
+/// the split exact and bit-identical to the unscaled one wherever that one was finite.
 #[inline(always)]
 pub fn veltkamp_split(a: f64) -> (f64, f64) {
     const SPLITTER: f64 = 134_217_729.0;
+    const SPLIT_THRESH: f64 = 6.696_928_794_914_171e299; // 2^996
+    if a > SPLIT_THRESH || a < -SPLIT_THRESH {
+        // shortcut: |a| within ~2^-26 of f64::MAX rounds hi to 2^1024 (inf); rescale the whole
+        // product instead if such operands ever need a finite two_prod.
+        let s = a * 3.725_290_298_461_914e-9; // 2^-28
+        let c = SPLITTER * s;
+        let hi = c - (c - s);
+        return (hi * 268_435_456.0, (s - hi) * 268_435_456.0); // 2^28
+    }
     let c = SPLITTER * a;
     let hi = c - (c - a);
     let lo = a - hi;

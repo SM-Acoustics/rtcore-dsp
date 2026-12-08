@@ -5,7 +5,7 @@
 name = "rtcore-dsp"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.93"
 license = "MPL-2.0"
 repository = "https://github.com/SM-Acoustics/rtcore-dsp"
 description = "Allocation-free, #![no_std], #![forbid(unsafe_code)] Layer-0 numerical, fixed-point (Q1.31/Q1.15/BFP), Double64, dither, and SIMD primitives for SM Acoustics DSP crates."
@@ -52,3 +52,7 @@ codegen-units = 1
 name = "no_alloc_rt"
 harness = false
 required-features = ["f32", "f64", "double64", "q31", "q15", "dither", "simd"]
+
+[lints.rust]
+# `--cfg sm_asm_audit` keeps the Double64 EFTs out of line for the SM-ENG-006 assembly audit.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(sm_asm_audit)'] }

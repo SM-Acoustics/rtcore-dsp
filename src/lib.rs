@@ -9,6 +9,11 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+// `std` brings the inherent `f64::mul_add` that `fma` needs (`two_prod_fma`); without it
+// `--features double64,fma,std` only compiled when another dependency happened to link std.
+#[cfg(feature = "std")]
+extern crate std;
+
 pub mod aligned;
 #[cfg(feature = "dither")]
 pub mod dither;
