@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Error-Free Transformations (EFT): `quick_two_sum`, `two_sum`, Veltkamp `split`, and `two_prod`.
+//!
+//! Under `--cfg sm_asm_audit` the two summation EFTs are kept out of line so `check-asm.py
+//! --check-eft` can count their FP add/sub instructions; normal builds inline them.
 
 /// Dekker's `FastTwoSum`: requires `|a| >= |b|`, returns `(s, e)` with `a + b == s + e` exactly.
-#[inline(always)]
+#[cfg_attr(not(sm_asm_audit), inline(always))]
+#[cfg_attr(sm_asm_audit, inline(never))]
 pub fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let e = b - (s - a);
@@ -12,7 +16,8 @@ pub fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
 }
 
 /// Knuth's branchless `TwoSum` (6 flops): exact for all finite `a, b` without magnitude ordering.
-#[inline(always)]
+#[cfg_attr(not(sm_asm_audit), inline(always))]
+#[cfg_attr(sm_asm_audit, inline(never))]
 pub fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let bb = s - a;
