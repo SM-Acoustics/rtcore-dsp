@@ -135,6 +135,28 @@ def build_vectors() -> dict[str, list[tuple[tuple[float, float], ...]]]:
         x = from_dd(dx)
         bessel_vecs.append((dx, to_dd(mp.besseli(0, x)), to_dd(mp.exp(-abs(x)) * mp.besseli(0, x))))
 
+    # Series/asymptotic hand-off at |x| = 50 (50 - 2^-47 is the float just below it) and the
+    # binary64 overflow of I0 near x = 713.98; `None` marks an I0 value beyond f64::MAX.
+    transition_inputs = [
+        mp.mpf("49.0"),
+        mp.mpf("49.9"),
+        mp.mpf(50) - mp.mpf(2) ** -47,
+        mp.mpf("50.0"),
+        mp.mpf("50.1"),
+        mp.mpf("100.0"),
+        mp.mpf("500.0"),
+        mp.mpf("700.0"),
+        mp.mpf("1000.0"),
+    ]
+    f64_max = mp.mpf(2) ** 1024 * (1 - mp.mpf(2) ** -53)
+    transition_vecs = []
+    for x_raw in transition_inputs:
+        dx = to_dd(x_raw)
+        x = from_dd(dx)
+        i0 = mp.besseli(0, x)
+        i0_dd = to_dd(i0) if i0 <= f64_max else None
+        transition_vecs.append((dx, i0_dd, to_dd(mp.exp(-abs(x)) * i0)))
+
     return {
         "arith": arith,
         "sqrt": sqrt_vecs,
@@ -142,6 +164,7 @@ def build_vectors() -> dict[str, list[tuple[tuple[float, float], ...]]]:
         "exp": exp_vecs,
         "ln": ln_vecs,
         "bessel": bessel_vecs,
+        "bessel_transition": transition_vecs,
     }
 
 
@@ -257,6 +280,58 @@ def emit_rust() -> str:
         "        let dx = dd(x.0, x.1);",
         "        assert_rel(elem::bessel_i0(dx), i0, 1e-30, &format!(\"bessel_i0[{i}]\"));",
         "        assert_rel(elem::bessel_i0_scaled(dx), i0s, 1e-30, &format!(\"bessel_i0_scaled[{i}]\"));",
+        "    }",
+        "}",
+        "",
+        "/// Relative error of `got` against a Double64 oracle value.",
+        "fn rel_err(got: Double64, want: (f64, f64)) -> f64 {",
+        "    let w = dd(want.0, want.1);",
+        "    ((got - w).abs() / w.abs()).to_f64()",
+        "}",
+        "",
+        "#[test]",
+        "fn double64_bessel_i0_series_asymptotic_transition_matches_mpmath() {",
+        "    // (x, I0(x) or None past f64::MAX, exp(-x) I0(x))",
+        "    type Dd = (f64, f64);",
+        "    let cases: [(Dd, Option<Dd>, Dd); %d] = [" % len(vecs["bessel_transition"]),
+    ])
+    for x, i0, i0s in vecs["bessel_transition"]:
+        i0_txt = "None" if i0 is None else f"Some({fmt_dd(*i0)})"
+        lines.append(f"        ({fmt_dd(*x)}, {i0_txt}, {fmt_dd(*i0s)}),")
+    lines.extend([
+        "    ];",
+        "    let (mut worst_i0, mut worst_scaled) = (0.0f64, 0.0f64);",
+        "    for &(x, i0, i0s) in &cases {",
+        "        let dx = dd(x.0, x.1);",
+        "        let got = elem::bessel_i0(dx);",
+        "        match i0 {",
+        "            Some(want) => {",
+        "                let e = rel_err(got, want);",
+        "                assert!(e < 1e-30, \"bessel_i0({:e}) rel_err={e:e}\", x.0);",
+        "                worst_i0 = worst_i0.max(e);",
+        "            }",
+        "            None => assert_eq!(got.hi, f64::INFINITY, \"bessel_i0({:e}) must overflow\", x.0),",
+        "        }",
+        "        let e = rel_err(elem::bessel_i0_scaled(dx), i0s);",
+        "        assert!(e < 1e-30, \"bessel_i0_scaled({:e}) rel_err={e:e}\", x.0);",
+        "        worst_scaled = worst_scaled.max(e);",
+        "    }",
+        "    println!(\"bessel transition max rel_err: i0={worst_i0:e} scaled={worst_scaled:e}\");",
+        "}",
+        "",
+        "#[test]",
+        "fn double64_eft_preserves_lo_under_severe_cancellation() {",
+        "    use core::hint::black_box;",
+        "    let one = Double64::from_f64(black_box(1.0));",
+        "    for exp in [-53_i32, -80, -105] {",
+        "        let eps = black_box(2.0_f64.powi(exp));",
+        "        let sum = one + Double64::from_f64(eps);",
+        "        let recovered = (sum - one).to_f64();",
+        "        let rel = (recovered - eps).abs() / eps.abs();",
+        "        assert!(",
+        "            rel < 1e-15,",
+        "            \"EFT lo collapsed at 2^{exp}: recovered={recovered:e}, want={eps:e}, rel={rel:e}\"",
+        "        );",
         "    }",
         "}",
     ])

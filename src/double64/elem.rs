@@ -328,15 +328,51 @@ fn bessel_i0_asymptotic_scaled(ax: Double64) -> Double64 {
     let inv_8x = Double64::ONE / ax.scale_pow2(3);
     let mut term = Double64::ONE;
     let mut sum = Double64::ONE;
+    let mut prev_abs = f64::INFINITY;
     let mut k = 1usize;
     while k <= 64 {
         let odd = (2 * k - 1) as f64;
         term = term * inv_8x * Double64::from_f64(odd * odd) / Double64::from_f64(k as f64);
-        sum += term;
-        if term.hi.abs() <= sum.hi * 1e-34 {
+        let term_abs = term.hi.abs();
+        // Hankel's expansion is asymptotic: terms grow past k_opt ~ 2x, so stop at the smallest.
+        if term_abs > prev_abs {
             break;
         }
+        sum += term;
+        if term_abs <= sum.hi * 1e-34 {
+            break;
+        }
+        prev_abs = term_abs;
         k += 1;
     }
     sum * INV_SQRT_2PI / sqrt(ax)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rel(a: Double64, b: Double64) -> f64 {
+        ((a - b).abs() / b.abs()).to_f64()
+    }
+
+    #[test]
+    fn asymptotic_i0_stops_at_smallest_term_before_divergence() {
+        // x = 10: k_opt = 21, smallest term 3.6e-10; summing all 64 terms gives rel_err ~ 5e3.
+        let x = Double64::from_f64(10.0);
+        let truth = bessel_i0_series(x) * exp(x.neg());
+        let err = rel(bessel_i0_asymptotic_scaled(x), truth);
+        assert!(err < 1e-9, "asymptotic I0(10) rel_err={err:e}");
+    }
+
+    #[test]
+    fn series_and_asymptotic_i0_agree_at_hand_off() {
+        let x = Double64::from_f64(50.0);
+        let series = bessel_i0_series(x) * exp(x.neg());
+        let err = rel(bessel_i0_asymptotic_scaled(x), series);
+        assert!(
+            err < 1e-30,
+            "I0 branches disagree at x = 50: rel_err={err:e}"
+        );
+    }
 }
