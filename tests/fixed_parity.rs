@@ -60,6 +60,20 @@ fn words_pack_and_bfp_helpers_match_reference() {
 
 #[test]
 fn bfp_spectrum_quantization_and_acc_in_place() {
+    assert_eq!(rtcore_dsp::fixed::bfp::ZERO_SPECTRUM_EXP, i16::MIN as i32);
+    assert!(
+        rtcore_dsp::fixed::bfp::ZERO_SPECTRUM_EXP
+            .checked_add(-1024)
+            .is_some()
+    );
+    let zero_buf = [0i32; 16];
+    let mut zre = [0i32; 5];
+    let mut zim = [0i32; 5];
+    assert_eq!(
+        q31_spectrum_to_i32(&zero_buf[..], 8, 0, 29, &mut zre, &mut zim),
+        rtcore_dsp::fixed::bfp::ZERO_SPECTRUM_EXP
+    );
+
     let n = 64;
     let bins = n / 2 + 1;
     let mut spec = vec![0i32; 2 * bins];

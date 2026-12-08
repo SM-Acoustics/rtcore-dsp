@@ -7,7 +7,7 @@ use crate::fixed::round::{round_shift_even_i32, round_shift_even_i64};
 use crate::fixed::words::{Words32, Words64};
 
 /// Sentinel block exponent returned for an all-zero BFP spectrum.
-pub const ZERO_SPECTRUM_EXP: i32 = i32::MIN;
+pub const ZERO_SPECTRUM_EXP: i32 = i16::MIN as i32;
 
 /// Number of significant bits of `v` (`0` for `v == 0`).
 #[inline(always)]
