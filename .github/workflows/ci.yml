@@ -1,76 +1,46 @@
 # SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 # SPDX-License-Identifier: MPL-2.0
 
-name: CI
+name: CI (SM-ENG-006)
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
-env:
-  CARGO_TERM_COLOR: always
+permissions:
+  contents: read
 
 jobs:
-  agentic-guard:
-    name: Institutional Guard
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: python3 scripts/agentic_guard.py --self-test
-      - run: python3 scripts/agentic_guard.py --check-all
+  hygiene:
+    uses: SM-Acoustics/.github/.github/workflows/sm-rust-hygiene.yml@main
+    with:
+      check_layering: false
 
-  check:
-    name: Format, Clippy, Docs & Tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --no-default-features --features q31 -- -D warnings
-      - run: cargo clippy --no-default-features --features q31,std -- -D warnings
-      - run: cargo clippy --no-default-features --features q15 -- -D warnings
-      - run: cargo clippy --no-default-features --features q15,std -- -D warnings
-      - run: cargo clippy --no-default-features --features f32 -- -D warnings
-      - run: cargo clippy --no-default-features --features f64 -- -D warnings
-      - run: cargo clippy --no-default-features --features double64 -- -D warnings
-      - run: cargo clippy --no-default-features --features dither -- -D warnings
-      - run: cargo clippy --all-targets --all-features -- -D warnings
-      - name: Verify FPU-free isolation for q31, q15, and dither
-        shell: bash
-        run: |
-          set -euo pipefail
-          for feat in q31 q31,std q15 q15,std q15,dither; do
-            tree="$(cargo tree --no-default-features --features "$feat")"
-            if grep -E 'fearless_simd|libm' <<<"$tree"; then
-              echo "ERROR: $feat pulled fearless_simd or libm"
-              exit 1
-            fi
-          done
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features --features q31
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features --features q15
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-      - run: cargo test --no-default-features --features q31
-      - run: cargo test --no-default-features --features q15
-      - run: cargo test --no-default-features --features double64
-      - run: cargo test --no-default-features --features dither
-      - run: cargo test --all-features
-      - run: cargo test --release --all-features
+  feature-matrix:
+    uses: SM-Acoustics/.github/.github/workflows/sm-rust-feature-matrix.yml@main
+    with:
+      msrv: "1.89.0"
+      feature_sets: '["", "f32", "f64", "double64", "q31", "q15", "dither", "f32,simd"]'
 
-  nostd:
-    name: Embedded no_std Check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: thumbv6m-none-eabi, thumbv7em-none-eabihf, riscv32imac-unknown-none-elf, aarch64-unknown-none
-      - run: cargo check --no-default-features --features q31 --target riscv32imac-unknown-none-elf
-      - run: cargo check --no-default-features --features q15 --target riscv32imac-unknown-none-elf
-      - run: cargo check --no-default-features --features q31 --target thumbv6m-none-eabi
-      - run: cargo check --no-default-features --features q15 --target thumbv6m-none-eabi
-      - run: cargo check --no-default-features --features f32 --target thumbv7em-none-eabihf
-      - run: cargo check --no-default-features --features f32,simd --target aarch64-unknown-none
+  rt-and-numerics:
+    uses: SM-Acoustics/.github/.github/workflows/sm-rust-rt-and-numerics.yml@main
+    with:
+      test_feature_sets: '["--no-default-features --features q31", "--no-default-features --features q15", "--all-features"]'
+      run_release_overflow_checks: true
+
+  embedded-fpu-guard:
+    uses: SM-Acoustics/.github/.github/workflows/sm-rust-embedded-fpu-guard.yml@main
+    with:
+      fpu_less_features: '["q31", "q15"]'
+      fpu_features: "f32,f64,double64,dither"
+      check_tree_isolation: true
+
+  downstream-rtwin:
+    uses: SM-Acoustics/.github/.github/workflows/sm-downstream-integration.yml@main
+    with:
+      downstream_repo: "SM-Acoustics/rtwin"
+      downstream_ref: "main"
+      patch_source_url: "https://github.com/SM-Acoustics/rtcore-dsp"
+      crate_name: "rtcore-dsp"
+      test_args: "--all-features"
