@@ -1,13 +1,19 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Unified SIMD backend selection (`fearless_simd::Level`), made once at initialization time.
+//! SIMD backend selection, made once at setup, and the single dispatch point of the SIMD port.
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 use crate::error::CoreError;
 use fearless_simd::Level;
 
+use super::fearless;
+use super::port::Kernel;
+
 /// Pre-validated SIMD backend selection passed during setup — never inside an audio callback.
+///
+/// The instruction set behind it is opaque: callers query it with [`Self::is_simd`] and
+/// [`Self::name`] and run code on it with [`Self::dispatch`].
 #[derive(Clone, Copy, Debug)]
 pub struct Backend {
     level: Level,
@@ -37,7 +43,7 @@ impl Backend {
         }
     }
 
-    /// Uses the compile-time target baseline (`Level::baseline()`), always available in `no_std`.
+    /// Uses the compile-time target baseline, always available in `no_std`.
     #[inline]
     pub const fn baseline() -> Self {
         Self {
@@ -46,16 +52,16 @@ impl Backend {
         }
     }
 
-    /// Uses a caller-supplied `fearless_simd::Level` (e.g., detected externally on `no_std`).
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     #[inline]
-    pub const fn from_level(level: Level) -> Self {
+    const fn with_level(level: Level) -> Self {
         Self {
             level,
             scalar_override: false,
         }
     }
 
-    /// Performs one-time runtime CPU feature detection via `fearless_simd::Level::new()`.
+    /// Performs one-time runtime CPU feature detection.
     #[cfg(any(feature = "std", target_arch = "wasm32"))]
     #[inline]
     pub fn detect() -> Self {
@@ -83,7 +89,7 @@ impl Backend {
     pub fn try_sse2() -> Result<Self, CoreError> {
         let lvl = Self::detect_or_baseline().level;
         match lvl.as_sse2() {
-            Some(tok) => Ok(Self::from_level(Level::Sse2(tok))),
+            Some(tok) => Ok(Self::with_level(Level::Sse2(tok))),
             None => Err(CoreError::BackendUnavailable),
         }
     }
@@ -94,7 +100,7 @@ impl Backend {
     pub fn try_sse4_2() -> Result<Self, CoreError> {
         let lvl = Self::detect_or_baseline().level;
         match lvl.as_sse4_2() {
-            Some(tok) => Ok(Self::from_level(Level::Sse4_2(tok))),
+            Some(tok) => Ok(Self::with_level(Level::Sse4_2(tok))),
             None => Err(CoreError::BackendUnavailable),
         }
     }
@@ -105,7 +111,7 @@ impl Backend {
     pub fn try_avx2() -> Result<Self, CoreError> {
         let lvl = Self::detect_or_baseline().level;
         match lvl.as_avx2() {
-            Some(tok) => Ok(Self::from_level(Level::Avx2(tok))),
+            Some(tok) => Ok(Self::with_level(Level::Avx2(tok))),
             None => Err(CoreError::BackendUnavailable),
         }
     }
@@ -116,7 +122,7 @@ impl Backend {
     pub fn try_avx512() -> Result<Self, CoreError> {
         let lvl = Self::detect_or_baseline().level;
         match lvl.as_avx512() {
-            Some(tok) => Ok(Self::from_level(Level::Avx512(tok))),
+            Some(tok) => Ok(Self::with_level(Level::Avx512(tok))),
             None => Err(CoreError::BackendUnavailable),
         }
     }
@@ -139,10 +145,15 @@ impl Backend {
         self.is_simd()
     }
 
-    /// Returns the underlying `fearless_simd::Level`.
+    /// Runs `kernel` on this backend's instruction set, with its target features enabled.
+    ///
+    /// This is the one dispatch point: call it once per block of work, at the top of the call
+    /// tree, never per sample. [`Self::scalar`] runs the kernel on the portable fallback
+    /// instruction set; callers that keep a separate scalar reference path check
+    /// [`Self::is_scalar`] first.
     #[inline]
-    pub const fn level(&self) -> Level {
-        self.level
+    pub fn dispatch<K: Kernel>(self, kernel: K) -> K::Output {
+        fearless::dispatch(self.level, kernel)
     }
 
     /// Human-readable backend name.
@@ -152,35 +163,35 @@ impl Backend {
             return "scalar-reference";
         }
         if self.level.is_fallback() {
-            return "fearless_simd::Fallback";
+            return "fallback";
         }
         #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
         {
             if self.level.as_avx512().is_some() {
-                return "fearless_simd::Avx512";
+                return "avx512";
             }
             if self.level.as_avx2().is_some() {
-                return "fearless_simd::Avx2+FMA";
+                return "avx2+fma";
             }
             if self.level.as_sse4_2().is_some() {
-                return "fearless_simd::Sse4_2";
+                return "sse4.2";
             }
             if self.level.as_sse2().is_some() {
-                return "fearless_simd::Sse2";
+                return "sse2";
             }
         }
         #[cfg(target_arch = "aarch64")]
         {
             if self.level.as_neon().is_some() {
-                return "fearless_simd::Neon";
+                return "neon";
             }
         }
         #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
         {
             if self.level.as_wasm_simd128().is_some() {
-                return "fearless_simd::WasmSimd128";
+                return "wasm-simd128";
             }
         }
-        "fearless_simd::Fallback"
+        "fallback"
     }
 }

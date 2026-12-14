@@ -36,6 +36,4 @@ pub use aligned::Aligned64;
 pub use double64::Double64;
 pub use error::CoreError;
 #[cfg(feature = "simd")]
-pub use fearless_simd::Level;
-#[cfg(feature = "simd")]
 pub use simd::Backend;

@@ -34,7 +34,8 @@ pub fn two_sum(a: f64, b: f64) -> (f64, f64) {
 pub fn veltkamp_split(a: f64) -> (f64, f64) {
     const SPLITTER: f64 = 134_217_729.0;
     const SPLIT_THRESH: f64 = 6.696_928_794_914_171e299; // 2^996
-    if a > SPLIT_THRESH || a < -SPLIT_THRESH {
+    // `abs` keeps NaN on the unscaled path, exactly as `a > T || a < -T` did.
+    if a.abs() > SPLIT_THRESH {
         // shortcut: |a| within ~2^-26 of f64::MAX rounds hi to 2^1024 (inf); rescale the whole
         // product instead if such operands ever need a finite two_prod.
         let s = a * 3.725_290_298_461_914e-9; // 2^-28

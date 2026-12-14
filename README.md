@@ -13,6 +13,7 @@ Layer-0 numerical foundation for the **SM Acoustics** modular DSP ecosystem (`rt
 - **Strict FPU-free isolation:** compiling with `--no-default-features --features q31` or `q15` links zero floating-point, `libm`, or `fearless_simd` symbols (for ESP32-C6 `riscv32imac` and Cortex-M0/M0+).
 - **Five numeric domains:** `f32`, `f64`, `Double64` (~106-bit non-overlapping double-double), `Q1.31` (`i32` / BFP-32), and `Q1.15` (`i16` / BFP-16).
 - **Deterministic rounding and overflow safety:** convergent round-to-nearest-even (ABNT NBR 5891:2014 / IEEE 754-2019), explicit saturation (zero wrap-around), portable anti-denormal guards (`DENORMAL_GUARD = 2^-63`), and `NaN`/`Inf` sanitization.
+- **Vendor-neutral SIMD port:** kernels are written once against sealed, panic-free traits (`simd::{Isa, FloatVec, Kernel}`) and dispatched once per call with `Backend::dispatch`; no SIMD library type appears in the public API (see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) §6).
 - **Anti-monolith modular layout:** every source file under `src/` stays below 500 lines (`scripts/agentic_guard.py`).
 
 ## Documentation
