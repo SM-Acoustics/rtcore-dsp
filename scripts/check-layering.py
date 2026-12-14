@@ -14,7 +14,9 @@ Real code is checked, not comments or `#[cfg(test)]` modules. Internal code must
 the canonical layer paths, never through the crate-root facade (`crate::CoreError`), so that
 "who depends on whom" stays visible. `#[macro_export]` macros live at the crate root by language
 rule; ROOT_MACROS maps each to the layer that defines it. `lib.rs` is a pure facade: module
-declarations and re-exports only. No layering debt is allowed in this Layer-0 crate.
+declarations and re-exports only. The SIMD library is named only by its adapter
+(`src/simd/fearless.rs`) and the backend selector (`src/simd/backend.rs`); everything else uses
+the vendor-neutral `simd::port` traits. No layering debt is allowed in this Layer-0 crate.
 
 Usage (from the repository root):
     python3 scripts/check-layering.py              check src/
@@ -36,6 +38,10 @@ ALLOWED = {
 ALLOWED["fixed"] |= {"numconv"}  # q15_to_f32 delegates to the integer-only IEEE assembler
 ALLOWED["vec"] |= {"simd"}  # SIMD dot products dispatch through simd::Backend
 ROOT_MACROS = {"mul_diff": "simd"}
+# The SIMD library is an implementation detail behind the vendor-neutral port (`simd::port`):
+# only its adapter and the backend selector may name it.
+VENDOR_CRATE_RE = re.compile(r"\bfearless_simd\w*")
+VENDOR_FILES = {"src/simd/fearless.rs", "src/simd/backend.rs"}
 FACADE_ITEM_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:fn|impl|struct|enum|trait|const|static|macro_rules!|type)\b")
 
 
@@ -58,6 +64,11 @@ def scan(sources):
     for path in sorted(sources):
         code = code_of(sources[path])
         src = layer_of(path)
+        if path.replace("\\", "/") not in VENDOR_FILES:
+            for m in VENDOR_CRATE_RE.finditer(code):
+                problems.append(
+                    f"{path}: `{m.group(0)}` outside the SIMD adapter; use the `simd::port` traits"
+                )
         if src is None:
             if path.replace("\\", "/").endswith("src/lib.rs"):
                 for line in code.splitlines():
@@ -87,7 +98,8 @@ def self_test():
     ok = {
         "src/vec/dot.rs": "use crate::simd::Backend;\nlet x = crate::mul_diff!(a, b, c, d);",
         "src/fixed/q15.rs": "crate::numconv::ieee::q15_to_f32_exact(x)",
-        "src/simd/backend.rs": "use crate::error::CoreError;",
+        "src/simd/backend.rs": "use crate::error::CoreError;\nuse fearless_simd::Level;",
+        "src/simd/fearless.rs": "use fearless_simd::{Simd, SimdFloat};",
         "src/lib.rs": "pub mod vec;\n#[cfg(feature = \"simd\")]\npub use simd::Backend;",
     }
     assert scan(ok) == [], f"valid tree rejected: {scan(ok)}"
@@ -101,6 +113,8 @@ def self_test():
         "root macro of a forbidden layer": {"src/numconv/ieee.rs": "crate::mul_diff!(a, b, c, d)"},
         "logic in lib.rs": {"src/lib.rs": "pub mod vec;\npub fn helper() {}"},
         "module outside the layers": {"src/newmod.rs": "pub fn f() {}"},
+        "SIMD library outside the adapter": {"src/vec/dot.rs": "use fearless_simd::Simd;"},
+        "SIMD library re-exported by the facade": {"src/lib.rs": "pub use fearless_simd::Level;"},
     }
     for label, tree in cases.items():
         assert scan(tree), f"{label} not rejected"

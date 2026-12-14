@@ -38,3 +38,6 @@ Every algorithmic primitive in `rtcore-dsp` must trace back to peer-reviewed lit
 
 16. **Frigo, M., & Johnson, S. G. (2005).** *The Design and Implementation of FFTW3*. Proc. IEEE, 93(2), 216–231. (Planar SoA memory layouts, alignment, and FMA contraction discipline.)
 17. **SM Acoustics Engineering Standards** (`SM-Acoustics/.github/standards/SM-ENG-001..005`): `#![no_std]`, `#![forbid(unsafe_code)]`, `no_alloc`, anti-monolith 500-LoC cap, and golden-oracle empirical verification.
+18. **Cockburn, A. (2005).** *Hexagonal Architecture* (ports and adapters). (`simd::port` is the port; `simd/fearless.rs` is its only adapter.)
+19. **Blacher, M., Giesen, J., Sanders, P., & Wassenberg, J. (2022).** *Vectorized and Performance-Portable Quicksort*. Software: Practice and Experience, 52(12), 2684–2699. DOI: `10.1002/spe.3142`. (Google Highway: a curated, width-agnostic op set, dispatch hoisted to the top of the call tree.)
+20. **Rust API Guidelines**, *Future proofing: sealed traits protect against downstream implementations (C-SEALED)*. (Every port trait is sealed so operations can be added without a breaking release.)

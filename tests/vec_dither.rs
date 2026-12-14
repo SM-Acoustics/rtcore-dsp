@@ -119,7 +119,7 @@ fn simd_dot_and_complex_dot_match_scalar() {
         let a: Vec<f32> = (0..len).map(|_| next()).collect();
         let b: Vec<f32> = (0..len).map(|_| next()).collect();
         let s_ref = dot_product_scalar(&a, &b);
-        let s_simd = dot_product_simd(backend.level(), &a, &b);
+        let s_simd = dot_product_simd(backend, &a, &b);
         let s_with = dot_product_with(Backend::scalar(), &a, &b);
         assert_eq!(s_with, s_ref);
         assert!(
@@ -130,7 +130,7 @@ fn simd_dot_and_complex_dot_match_scalar() {
         let a_im: Vec<f32> = (0..len).map(|_| next()).collect();
         let b_im: Vec<f32> = (0..len).map(|_| next()).collect();
         let (cr, ci) = complex_dot_scalar(&a, &a_im, &b, &b_im);
-        let (sr, si) = complex_dot_simd(backend.level(), &a, &a_im, &b, &b_im);
+        let (sr, si) = complex_dot_simd(backend, &a, &a_im, &b, &b_im);
         assert_eq!(
             complex_dot_with(Backend::scalar(), &a, &a_im, &b, &b_im),
             (cr, ci)

@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Salatiel Mangabeira Barbosa (SM Acoustics)
 // SPDX-License-Identifier: MPL-2.0
 
-//! Real and split-complex dot products (scalar 4-way unrolled reference and `fearless_simd`).
+//! Real and split-complex dot products: scalar 4-way unrolled references and SIMD kernels
+//! written once against the vendor-neutral port (`crate::simd::port`).
 
 #[cfg(feature = "simd")]
-use crate::simd::Backend;
+use crate::simd::backend::Backend;
 #[cfg(feature = "simd")]
-use fearless_simd::{Level, Simd, dispatch, prelude::*};
-#[cfg(feature = "simd")]
-use fearless_simd_macros::simd;
+use crate::simd::port::{FloatVec, Isa, Kernel};
 
 /// Scalar 4-way unrolled `f32` dot product over two equal-length slices.
 #[cfg(feature = "f32")]
@@ -75,162 +74,150 @@ pub fn complex_dot_scalar(a_re: &[f32], a_im: &[f32], b_re: &[f32], b_im: &[f32]
     (re, im)
 }
 
-#[cfg(all(feature = "f32", feature = "simd"))]
+/// Two-accumulator dot product over native-width vectors. Blocks alternate between the two
+/// accumulators, an odd last block goes to the first, and the short tail is scalar.
+#[cfg(feature = "simd")]
 #[inline(always)]
-fn dot_product_f32_vec<S: Simd>(simd: S, a: &[f32], b: &[f32]) -> f32 {
-    let n = a.len().min(b.len());
-    let lanes = S::f32s::LEN;
-    let two_lanes = lanes * 2;
-    let main_len = (n / two_lanes) * two_lanes;
-
-    let mut acc0 = S::f32s::splat(simd, 0.0);
-    let mut acc1 = S::f32s::splat(simd, 0.0);
-
-    for (ac, bc) in a[..main_len]
-        .chunks_exact(two_lanes)
-        .zip(b[..main_len].chunks_exact(two_lanes))
-    {
-        let (a0, a1) = ac.split_at(lanes);
-        let (b0, b1) = bc.split_at(lanes);
-        acc0 = S::f32s::from_slice(simd, a0).mul_add(S::f32s::from_slice(simd, b0), acc0);
-        acc1 = S::f32s::from_slice(simd, a1).mul_add(S::f32s::from_slice(simd, b1), acc1);
+fn dot_vec<I: Isa, V: FloatVec<I>>(isa: I, mut a: &[V::Elem], mut b: &[V::Elem]) -> V::Elem {
+    let zero = V::splat(isa, V::Elem::default());
+    let (mut acc0, mut acc1) = (zero, zero);
+    while let (Some((a0, ra)), Some((b0, rb))) = (V::split_load(isa, a), V::split_load(isa, b)) {
+        acc0 = a0.mul_add(b0, acc0);
+        (a, b) = (ra, rb);
+        let (Some((a1, ra)), Some((b1, rb))) = (V::split_load(isa, a), V::split_load(isa, b))
+        else {
+            break;
+        };
+        acc1 = a1.mul_add(b1, acc1);
+        (a, b) = (ra, rb);
     }
-
-    let mut i = main_len;
-    if i + lanes <= n {
-        let av = S::f32s::from_slice(simd, &a[i..i + lanes]);
-        let bv = S::f32s::from_slice(simd, &b[i..i + lanes]);
-        acc0 = av.mul_add(bv, acc0);
-        i += lanes;
-    }
-
     let mut sum = (acc0 + acc1).reduce_sum();
-    for (&x, &y) in a[i..n].iter().zip(&b[i..n]) {
+    for (&x, &y) in a.iter().zip(b) {
         sum += x * y;
     }
     sum
 }
 
 #[cfg(all(feature = "f32", feature = "simd"))]
-#[simd]
-fn dot_product_simd_impl<S: Simd>(simd: S, a: &[f32], b: &[f32]) -> f32 {
-    dot_product_f32_vec(simd, a, b)
+struct DotF32<'a> {
+    a: &'a [f32],
+    b: &'a [f32],
 }
 
-/// Dispatched SIMD `f32` dot product using a pre-validated `fearless_simd::Level`.
+#[cfg(all(feature = "f32", feature = "simd"))]
+impl Kernel for DotF32<'_> {
+    type Output = f32;
+    #[inline(always)]
+    fn run<I: Isa>(self, isa: I) -> f32 {
+        dot_vec::<I, I::F32>(isa, self.a, self.b)
+    }
+}
+
+#[cfg(all(feature = "f64", feature = "simd"))]
+struct DotF64<'a> {
+    a: &'a [f64],
+    b: &'a [f64],
+}
+
+#[cfg(all(feature = "f64", feature = "simd"))]
+impl Kernel for DotF64<'_> {
+    type Output = f64;
+    #[inline(always)]
+    fn run<I: Isa>(self, isa: I) -> f64 {
+        dot_vec::<I, I::F64>(isa, self.a, self.b)
+    }
+}
+
+/// SIMD `f32` dot product on `backend`'s instruction set (the portable fallback for
+/// [`Backend::scalar`]). Pairs past the shorter slice are ignored.
 #[cfg(all(feature = "f32", feature = "simd"))]
 #[inline]
-pub fn dot_product_simd(level: Level, a: &[f32], b: &[f32]) -> f32 {
-    dispatch!(level, simd => dot_product_simd_impl(simd, a, b))
+pub fn dot_product_simd(backend: Backend, a: &[f32], b: &[f32]) -> f32 {
+    backend.dispatch(DotF32 { a, b })
 }
 
-/// Dispatches `f32` dot product according to `backend` (scalar override or SIMD).
+/// `f32` dot product: the scalar reference for [`Backend::scalar`], SIMD otherwise.
 #[cfg(all(feature = "f32", feature = "simd"))]
 #[inline]
 pub fn dot_product_with(backend: Backend, a: &[f32], b: &[f32]) -> f32 {
     if backend.is_scalar() {
         dot_product_scalar(a, b)
     } else {
-        dot_product_simd(backend.level(), a, b)
+        dot_product_simd(backend, a, b)
     }
 }
 
-#[cfg(all(feature = "f64", feature = "simd"))]
-#[simd]
-fn dot_product_f64_simd_impl<S: Simd>(simd: S, a: &[f64], b: &[f64]) -> f64 {
-    let n = a.len().min(b.len());
-    let lanes = S::f64s::LEN;
-    let two_lanes = lanes * 2;
-    let main_len = (n / two_lanes) * two_lanes;
-
-    let mut acc0 = S::f64s::splat(simd, 0.0);
-    let mut acc1 = S::f64s::splat(simd, 0.0);
-
-    for (ac, bc) in a[..main_len]
-        .chunks_exact(two_lanes)
-        .zip(b[..main_len].chunks_exact(two_lanes))
-    {
-        let (a0, a1) = ac.split_at(lanes);
-        let (b0, b1) = bc.split_at(lanes);
-        acc0 = S::f64s::from_slice(simd, a0).mul_add(S::f64s::from_slice(simd, b0), acc0);
-        acc1 = S::f64s::from_slice(simd, a1).mul_add(S::f64s::from_slice(simd, b1), acc1);
-    }
-
-    let mut i = main_len;
-    if i + lanes <= n {
-        let av = S::f64s::from_slice(simd, &a[i..i + lanes]);
-        let bv = S::f64s::from_slice(simd, &b[i..i + lanes]);
-        acc0 = av.mul_add(bv, acc0);
-        i += lanes;
-    }
-
-    let mut sum = (acc0 + acc1).reduce_sum();
-    for (&x, &y) in a[i..n].iter().zip(&b[i..n]) {
-        sum += x * y;
-    }
-    sum
-}
-
-/// Dispatched SIMD `f64` dot product using a pre-validated `fearless_simd::Level`.
+/// SIMD `f64` dot product on `backend`'s instruction set (the portable fallback for
+/// [`Backend::scalar`]). Pairs past the shorter slice are ignored.
 #[cfg(all(feature = "f64", feature = "simd"))]
 #[inline]
-pub fn dot_product_f64_simd(level: Level, a: &[f64], b: &[f64]) -> f64 {
-    dispatch!(level, simd => dot_product_f64_simd_impl(simd, a, b))
+pub fn dot_product_f64_simd(backend: Backend, a: &[f64], b: &[f64]) -> f64 {
+    backend.dispatch(DotF64 { a, b })
 }
 
 #[cfg(all(feature = "f32", feature = "simd"))]
-#[simd]
-fn complex_dot_simd_impl<S: Simd>(
-    simd: S,
-    a_re: &[f32],
-    a_im: &[f32],
-    b_re: &[f32],
-    b_im: &[f32],
-) -> (f32, f32) {
-    let n = a_re.len().min(a_im.len()).min(b_re.len()).min(b_im.len());
-    let lanes = S::f32s::LEN;
-    let main_len = (n / lanes) * lanes;
-
-    let mut acc_re = S::f32s::splat(simd, 0.0);
-    let mut acc_im = S::f32s::splat(simd, 0.0);
-
-    for (((ar_c, ai_c), br_c), bi_c) in a_re[..main_len]
-        .chunks_exact(lanes)
-        .zip(a_im[..main_len].chunks_exact(lanes))
-        .zip(b_re[..main_len].chunks_exact(lanes))
-        .zip(b_im[..main_len].chunks_exact(lanes))
-    {
-        let ar = S::f32s::from_slice(simd, ar_c);
-        let ai = S::f32s::from_slice(simd, ai_c);
-        let br = S::f32s::from_slice(simd, br_c);
-        let bi = S::f32s::from_slice(simd, bi_c);
-        acc_re += crate::mul_diff!(ar, br, ai, bi);
-        acc_im = ar.mul_add(bi, ai.mul_add(br, acc_im));
-    }
-
-    let mut re = acc_re.reduce_sum();
-    let mut im = acc_im.reduce_sum();
-    for i in main_len..n {
-        re += a_re[i] * b_re[i] - a_im[i] * b_im[i];
-        im += a_re[i] * b_im[i] + a_im[i] * b_re[i];
-    }
-    (re, im)
+struct ComplexDotF32<'a> {
+    a_re: &'a [f32],
+    a_im: &'a [f32],
+    b_re: &'a [f32],
+    b_im: &'a [f32],
 }
 
-/// Dispatched SIMD split-complex SoA dot product `sum (a_re + j*a_im) * (b_re + j*b_im)`.
+#[cfg(all(feature = "f32", feature = "simd"))]
+impl Kernel for ComplexDotF32<'_> {
+    type Output = (f32, f32);
+    #[inline(always)]
+    fn run<I: Isa>(self, isa: I) -> (f32, f32) {
+        type V<I> = <I as Isa>::F32;
+        let Self {
+            mut a_re,
+            mut a_im,
+            mut b_re,
+            mut b_im,
+        } = self;
+        let zero = V::<I>::splat(isa, 0.0);
+        let (mut acc_re, mut acc_im) = (zero, zero);
+        while let (Some((ar, rar)), Some((ai, rai)), Some((br, rbr)), Some((bi, rbi))) = (
+            V::<I>::split_load(isa, a_re),
+            V::<I>::split_load(isa, a_im),
+            V::<I>::split_load(isa, b_re),
+            V::<I>::split_load(isa, b_im),
+        ) {
+            acc_re += crate::mul_diff!(ar, br, ai, bi);
+            acc_im = ar.mul_add(bi, ai.mul_add(br, acc_im));
+            (a_re, a_im, b_re, b_im) = (rar, rai, rbr, rbi);
+        }
+        let mut re = acc_re.reduce_sum();
+        let mut im = acc_im.reduce_sum();
+        let tail = a_re.iter().zip(a_im).zip(b_re.iter().zip(b_im));
+        for ((&ar, &ai), (&br, &bi)) in tail {
+            re += ar * br - ai * bi;
+            im += ar * bi + ai * br;
+        }
+        (re, im)
+    }
+}
+
+/// SIMD split-complex SoA dot product `sum (a_re + j*a_im) * (b_re + j*b_im)` on `backend`'s
+/// instruction set (the portable fallback for [`Backend::scalar`]).
 #[cfg(all(feature = "f32", feature = "simd"))]
 #[inline]
 pub fn complex_dot_simd(
-    level: Level,
+    backend: Backend,
     a_re: &[f32],
     a_im: &[f32],
     b_re: &[f32],
     b_im: &[f32],
 ) -> (f32, f32) {
-    dispatch!(level, simd => complex_dot_simd_impl(simd, a_re, a_im, b_re, b_im))
+    backend.dispatch(ComplexDotF32 {
+        a_re,
+        a_im,
+        b_re,
+        b_im,
+    })
 }
 
-/// Dispatches split-complex SoA dot product according to `backend`.
+/// Split-complex SoA dot product: the scalar reference for [`Backend::scalar`], SIMD otherwise.
 #[cfg(all(feature = "f32", feature = "simd"))]
 #[inline]
 pub fn complex_dot_with(
@@ -243,6 +230,6 @@ pub fn complex_dot_with(
     if backend.is_scalar() {
         complex_dot_scalar(a_re, a_im, b_re, b_im)
     } else {
-        complex_dot_simd(backend.level(), a_re, a_im, b_re, b_im)
+        complex_dot_simd(backend, a_re, a_im, b_re, b_im)
     }
 }
