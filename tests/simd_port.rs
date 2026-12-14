@@ -77,12 +77,15 @@ macro_rules! check_vec {
         }
         let mut out = vec![0.0 as $t; n + 1];
         match vb.split_store(&mut out) {
-            Some(rest) if rest.len() == 1 => check(errs, name, "split_store", &out[..n], &b),
+            Ok(rest) if rest.len() == 1 => check(errs, name, "split_store", &out[..n], &b),
             _ => errs.push(format!("{name} split_store remainder")),
         }
         let mut short_out = vec![7.0 as $t; n - 1];
-        if vb.split_store(&mut short_out).is_some() || short_out.iter().any(|&x| x != 7.0) {
-            errs.push(format!("{name} split_store wrote into a short slice"));
+        match vb.split_store(&mut short_out) {
+            Err(back) if back.len() == n - 1 && back.iter().all(|&x| x == 7.0) => {}
+            _ => errs.push(format!(
+                "{name} split_store wrote into or lost a short slice"
+            )),
         }
         let mut arr = va.to_array();
         vb.store(&mut arr);

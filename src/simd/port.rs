@@ -18,8 +18,9 @@
 //! minor release without breaking any caller, and no foreign type can implement them.
 //!
 //! Every operation is panic-free. Loads and stores either take exact arrays
-//! ([`FloatVec::load`], [`FloatVec::store`]) or report a short slice through `Option`
-//! ([`FloatVec::split_load`], [`FloatVec::split_store`]).
+//! ([`FloatVec::load`], [`FloatVec::store`]) or report a short slice without touching it
+//! ([`FloatVec::split_load`] returns `None`, [`FloatVec::split_store`] hands the slice back
+//! as `Err`).
 
 use core::fmt::Debug;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
@@ -99,9 +100,10 @@ pub trait FloatVec<I: Isa>:
     /// Loads the first [`FloatVec::LANES`] elements of `src` and returns the rest, or `None`
     /// when `src` is shorter than one vector.
     fn split_load(isa: I, src: &[Self::Elem]) -> Option<(Self, &[Self::Elem])>;
-    /// Stores into the first [`FloatVec::LANES`] elements of `dst` and returns the rest, or
-    /// `None` (writing nothing) when `dst` is shorter than one vector.
-    fn split_store(self, dst: &mut [Self::Elem]) -> Option<&mut [Self::Elem]>;
+    /// Stores into the first [`FloatVec::LANES`] elements of `dst` and returns the rest as
+    /// `Ok`. When `dst` is shorter than one vector nothing is written and `dst` comes back
+    /// unchanged as `Err`, so a cursor loop can move its slice in and always get it back.
+    fn split_store(self, dst: &mut [Self::Elem]) -> Result<&mut [Self::Elem], &mut [Self::Elem]>;
 
     /// `self * a + b`, fused where the instruction set has FMA (one or two roundings).
     fn mul_add(self, a: Self, b: Self) -> Self;

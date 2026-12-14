@@ -111,10 +111,15 @@ where
     }
 
     #[inline(always)]
-    fn split_store(self, dst: &mut [Self::Elem]) -> Option<&mut [Self::Elem]> {
-        let (head, rest) = dst.split_at_mut_checked(T::LEN)?;
+    fn split_store(self, dst: &mut [Self::Elem]) -> Result<&mut [Self::Elem], &mut [Self::Elem]> {
+        if dst.len() < T::LEN {
+            return Err(dst);
+        }
+        // `dst.len() >= T::LEN` was just checked, so neither the split nor the backend's
+        // length check keeps a panic edge.
+        let (head, rest) = dst.split_at_mut(T::LEN);
         self.0.store_slice(head);
-        Some(rest)
+        Ok(rest)
     }
 
     #[inline(always)]
